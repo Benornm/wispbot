@@ -20,6 +20,10 @@ const {
 const { AVAILABLE_MODELS } = require('../../pricing-config');
 
 const config = require('../../config');
+const { claudeAuth, DEFAULT_CLAUDE_MODEL } = require('../../ai/claude-settings');
+const { testClaudeAuth } = require('../../ai/claude');
+const { getConnections, readToolGrants, validateToolGrants } = require('../../mcp/settings');
+const { testMcpConnection } = require('../../mcp/client');
 
 const PERSONAS_DIR = path.join(__dirname, '..', '..', '..', 'prompts', 'personas');
 const GROUP_CONTEXTS_DIR = path.join(__dirname, '..', '..', '..', 'prompts', 'group_contexts');
@@ -148,6 +152,13 @@ router.get('/groups/:groupId', async (req, res) => {
             group: groupInfo,
             personas,
             models: AVAILABLE_MODELS,
+            aiProvider: groupInfo.ai_provider || config.aiProvider,
+            claudeModel: groupInfo.claude_model || DEFAULT_CLAUDE_MODEL,
+            claudeAuthStatus: claudeAuth(groupId),
+            mcpConnections: [...getConnections()].map(([name, { tools, token }]) => ({
+                name, tools, hasSecret: Boolean(token)
+            })),
+            mcpGrants: readToolGrants(groupInfo.claude_mcp_tools),
             context,
             memories,
             defaultHistoryLimit,
@@ -171,6 +182,52 @@ router.get('/groups/:groupId', async (req, res) => {
     } catch (error) {
         logger.error('Admin', 'Error loading group detail: ' + error.message);
         res.status(500).send('Error loading group');
+    }
+});
+
+router.post('/api/groups/:groupId/agent', async (req, res) => {
+    const groupId = req.params.groupId;
+    const { provider, claudeModel, instructions, grants } = req.body || {};
+    const toolGrants = validateToolGrants(grants);
+    if (!['gemini', 'claude'].includes(provider) ||
+        typeof claudeModel !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(claudeModel) ||
+        typeof instructions !== 'string' || instructions.length > 16_000 || toolGrants === null) {
+        return res.status(400).json({ error: 'Enter a valid provider, Claude model, instructions, and MCP tool selection.' });
+    }
+    const updated = await updateGroupInfo(groupId, {
+        ai_provider: provider,
+        claude_model: claudeModel,
+        claude_instructions: instructions,
+        claude_mcp_tools: JSON.stringify(toolGrants)
+    });
+    if (!updated) return res.status(404).json({ error: 'Chat not found.' });
+    res.json({ success: true });
+});
+
+router.post('/api/groups/:groupId/agent/test', async (req, res) => {
+    const groupId = req.params.groupId;
+    const group = await (await getDatabase()).get(
+        'SELECT claude_model, claude_mcp_tools FROM group_info WHERE group_id = ?', groupId
+    );
+    if (!group) return res.status(404).json({ error: 'Chat not found.' });
+
+    try {
+        const name = req.body?.connection;
+        if (name !== undefined) {
+            const connection = getConnections().get(name);
+            if (!connection) return res.status(400).json({ error: 'Unknown MCP connection.' });
+            const grants = readToolGrants(group.claude_mcp_tools)[name];
+            const tools = Array.isArray(grants) ? connection.tools.filter(tool => grants.includes(tool)) : [];
+            if (!tools.length) return res.status(400).json({ error: 'Select and save a tool for this connection before testing.' });
+            return res.json(await testMcpConnection({ ...connection, tools }));
+        }
+        await testClaudeAuth(groupId, group.claude_model || DEFAULT_CLAUDE_MODEL);
+        res.json({ status: 'authenticated' });
+    } catch (error) {
+        // Only the Claude auth probe returns user-facing errors.
+        res.status(502).json({
+            error: req.body?.connection === undefined ? error.message : 'MCP connection test failed.'
+        });
     }
 });
 

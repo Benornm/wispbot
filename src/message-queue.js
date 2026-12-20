@@ -1,4 +1,4 @@
-const { callGeminiAPI } = require('./ai/gemini');
+const { selectProvider } = require('./ai/providers');
 const { removeExtendedHistoryCode } = require('./message-processor');
 const TokenUsageTracker = require('./token-usage-tracker');
 const conversationStore = require('./conversation-store');
@@ -9,23 +9,6 @@ const { dbIdToJid } = require('./whatsapp-utils');
 const TTSService = require('./services/tts');
 const logger = require('./logger');
 const { parsePersonaFile } = require('./persona-parser');
-
-/**
- * Provider registry — add new LLM providers here.
- * Each provider function must match the signature:
- *   (context, config, systemPrompt) => Promise<{ response: string, tokens: { prompt_tokens, completion_tokens, cached_tokens?, cost_usd?, provider? } }>
- */
-const AI_PROVIDERS = {
-    gemini: callGeminiAPI,
-};
-
-function getAiApi(provider) {
-    const fn = AI_PROVIDERS[provider];
-    if (!fn) {
-        throw new Error(`AI provider "${provider}" is not implemented. Available providers: ${Object.keys(AI_PROVIDERS).join(', ')}`);
-    }
-    return fn;
-}
 
 // Helper function to introduce a delay
 function sleep(ms) {
@@ -321,10 +304,17 @@ class MessageQueueManager {
                     message.body = message.body.replace(ttsTrigger, '').trim();
                 }
 
+                const { provider, call: callAIProvider, config: groupConfig } = selectProvider(groupInfo, this.config);
+                aiModel = groupConfig.aiModel;
+
                 // Prepare System Prompt
                 const promptName = groupInfo.default_prompt_name || this.defaultPromptName;
                 logger.info('Queue', `Using prompt '${promptName}' for group ${groupId}`);
                 let systemPrompt = this.promptManager.getPrompt(promptName);
+                if (provider === 'claude') {
+                    if (groupInfo.claude_instructions) systemPrompt += `\n\n${groupInfo.claude_instructions}`;
+                    context.currentMessage = this.redactBotNumber(message.body);
+                }
 
                 // Inject tagging/mention instruction into every persona's system prompt
                 try {
@@ -357,14 +347,7 @@ class MessageQueueManager {
                     }
                 }
 
-                // Get the AI model for this group, fallback to global config
-                aiModel = groupInfo.ai_model || this.config.aiModel;
-                logger.info('AI', `Using model '${aiModel}' for group ${groupId}`);
-
-                // Create a modified config with the group-specific model
-                const groupConfig = { ...this.config, aiModel };
-
-                const callAIProvider = getAiApi(this.config.aiProvider);
+                logger.info('AI', `Using ${provider} model '${aiModel}' for group ${groupId}`);
 
                 // Send typing indicator before calling the LLM
                 try {
@@ -377,8 +360,12 @@ class MessageQueueManager {
                     logger.warn('Queue', `Failed to send typing state: ${e.message}`);
                 }
 
+                const hasMcpGrants = Object.values(groupConfig.mcpToolGrants).some(tools =>
+                    Array.isArray(tools) && tools.length > 0);
                 const { response: aiResponse, tokens } = await callAIProvider(context, groupConfig, systemPrompt);
-                logger.debug('AI', `Response for ${groupId}: ${aiResponse.substring(0, 100)}...`);
+                if (provider === 'gemini' && !hasMcpGrants) {
+                    logger.debug('AI', `Response for ${groupId}: ${aiResponse.substring(0, 100)}...`);
+                }
 
                 // Check if the LLM decided not to answer (x$x mechanism)
                 if (aiResponse.trim() === 'x$x') {
@@ -389,7 +376,7 @@ class MessageQueueManager {
                         await this.tokenUsageTracker.recordUsage(
                             senderId, groupId, tokens.prompt_tokens, tokens.completion_tokens,
                             extendedHistoryUsed, aiModel, tokens.cached_tokens || 0,
-                            tokens.cost_usd || 0, tokens.provider || this.config.aiProvider || 'unknown'
+                            tokens.cost_usd || 0, tokens.provider || provider
                         );
                     }
                     continue;
@@ -403,7 +390,9 @@ class MessageQueueManager {
                     responseContent = parsed.content;
                     customStylePrompt = parsed.stylePrompt;
                     logger.debug('TTS', `Parsed response content length: ${responseContent.length}`);
-                    logger.debug('TTS', `Custom style prompt: ${customStylePrompt || 'Using default'}`);
+                    if (!hasMcpGrants) {
+                        logger.debug('TTS', `Custom style prompt: ${customStylePrompt || 'Using default'}`);
+                    }
                 }
 
                 // --- Process response for mentions ---
@@ -522,7 +511,7 @@ class MessageQueueManager {
                         aiModel,
                         tokens.cached_tokens || 0,
                         totalCost,
-                        tokens.provider || this.config.aiProvider || 'unknown',
+                        tokens.provider || provider,
                         ttsCost
                     );
                 } else {

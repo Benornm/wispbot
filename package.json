@@ -12,7 +12,9 @@
   "author": "Najib El Mokhtari",
   "license": "MIT",
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.353",
     "@google/generative-ai": "^0.24.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@whiskeysockets/baileys": "^6.7.21",
     "audio-decode": "^2.2.3",
     "axios": "^1.11.0",

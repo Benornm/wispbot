@@ -8,7 +8,7 @@
 
 ---
 
-An AI-powered WhatsApp group chat bot with a web-based admin panel. Built with [Baileys](https://github.com/WhiskeySockets/Baileys) and Google Gemini.
+An AI-powered WhatsApp group chat bot with a web-based admin panel. Built with [Baileys](https://github.com/WhiskeySockets/Baileys) with Google Gemini and Claude Agent SDK reply providers.
 
 ```bash
 git clone https://github.com/najibelmokhtari/wispbot.git && cd wispbot
@@ -20,13 +20,13 @@ npm start
 - **Three commands to a working bot** — Clone, install, start. A guided wizard handles the rest — no `.env` editing required.
 - **Lightweight and self-hosted** — Single Node.js process, SQLite, no cloud infra or Docker. All data stays on your machine.
 - **Memory & active listening** — Remembers each group's context over time and can decide on its own when to chime in — or be configured to stay quiet until @mentioned.
-- **A companion, not an agent** — Lives inside your group chats. Doesn't take actions outside the conversation. This is not an autonomous agent like OpenClaw. It will do nothing on your machine other than chat.
+- **Tool access by group** — Gemini and Claude agents can use explicitly granted tools on approved remote MCP servers.
 
 ---
 
 ## Features
 
-- **AI responses** — Mention the bot in any group message and it replies using Gemini
+- **AI responses** — Mention the bot in any group message and it replies using the provider configured for that chat
 - **Active listening** — Bot can respond proactively without being @mentioned (configurable per group)
 - **Per-group configuration** — Each group has its own AI model, persona, history limits, and feature flags
 - **Custom personas** — Hot-swappable AI personalities via `.persona` files with metadata, voice, and TTS style
@@ -43,9 +43,25 @@ npm start
 
 ---
 
+## Claude Agent replies
+
+Open a chat in the admin panel and select **Claude Agent** under **Reply Agent**. Choose a Claude model alias or model ID, add instructions for that chat, and save. Claude combines the selected persona and instructions with that chat's recent text history, context, and memory. Pelli keeps conversation continuity in its group store and starts a fresh SDK session for each reply. Existing media understanding, active listening, background memory generation, and TTS keep their existing Gemini or Vertex paths. Claude replies currently use text context.
+
+- **Shared groups and production** use `ANTHROPIC_API_KEY` from the server environment. Use the admin panel's authentication test after saving the model.
+- **Authorized personal use** can use a Claude Code sign-in already present in a dedicated profile. Set `PELLI_CLAUDE_LOCAL_OWNER_DM` to your private WhatsApp chat ID and `PELLI_CLAUDE_LOCAL_PROFILE` to the absolute profile path. To create the profile, use `CLAUDE_CONFIG_DIR=/absolute/path/to/pelli-profile claude auth login`. Keep the profile dedicated to Pelli. Pelli delegates authentication to Claude Code and does not read its credentials. This mode applies only to the configured owner DM and is disabled when `NODE_ENV=production`. [Anthropic authentication guidance](https://code.claude.com/docs/en/agent-sdk/overview)
+## Remote MCP tools
+
+Gemini and Claude share the same connection catalog and saved tool grants for each chat. Configure approved HTTPS Streamable HTTP endpoints and exact tool names in `PELLI_MCP_SERVERS`. Supply each Bearer token through the server's secret store as `PELLI_MCP_TOKEN_<ID>`, using uppercase and underscores for hyphens. Use the server's `.env` for local setup and keep it private. Restart Pelli after changing these values.
+
+1. Open **Groups → [group] → Reply Agent** in the admin panel and select Gemini or Claude Agent.
+2. Under **MCP connections**, check the exact tools this chat should be allowed to call and click **Save agent settings**.
+3. Click **Test connection** next to the server. This verifies the connection and lists the saved tools the server reports. Clear all tools and save to revoke access.
+
+Gemini first requests configured Google Search and URL Context alongside MCP functions. If Gemini explicitly rejects this combination, Pelli retries that reply with MCP tools before making any tool calls. Groups with no effective MCP grants use the standard Gemini path.
+
 ## Prerequisites
 
-- Node.js 18+
+- Node.js 20+
 - Google Gemini API key ([get one here](https://aistudio.google.com/))
 - (Optional) Google Cloud service account for Vertex AI TTS
 - A WhatsApp account dedicated to the bot

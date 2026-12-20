@@ -1,0 +1,51 @@
+<article>
+    <header><strong>Reply Agent</strong></header>
+    <form id="group-agent-form" data-group="<%= group.group_id %>">
+        <label>
+            AI provider
+            <select name="provider">
+                <option value="gemini" <%= aiProvider === 'gemini' ? 'selected' : '' %>>Gemini</option>
+                <option value="claude" <%= aiProvider === 'claude' ? 'selected' : '' %>>Claude Agent</option>
+            </select>
+        </label>
+        <div id="claude-agent-settings" <%= aiProvider !== 'claude' ? 'hidden' : '' %>>
+            <label>
+                Claude model
+                <input name="claudeModel" value="<%= claudeModel %>" required maxlength="100"
+                    pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{0,99}">
+            </label>
+            <label>
+                Claude instructions
+                <textarea name="instructions" maxlength="16000"><%= group.claude_instructions || '' %></textarea>
+            </label>
+            <p><small>
+                <%= claudeAuthStatus.mode === 'local' ? 'Personal Claude Code sign-in' : 'Anthropic API key' %>.
+                <%= claudeAuthStatus.error || 'Run the authentication test to verify access with the saved model.' %>
+            </small></p>
+            <button type="button" class="secondary" data-agent-test>Test Claude authentication</button>
+        </div>
+        <h5>MCP connections</h5>
+        <p><small>Select the tools this chat may call, then save before testing. Clearing every tool disconnects that server.</small></p>
+        <% if (!mcpConnections.length) { %>
+            <p>No MCP connections are configured on the server.</p>
+        <% } %>
+        <% for (const { name, tools, hasSecret } of mcpConnections) { %>
+            <fieldset>
+                <legend><%= name %></legend>
+                <% if (!hasSecret) { %><p><small>Bearer secret is missing on the server.</small></p><% } %>
+                <% for (const tool of tools) { %>
+                    <label>
+                        <input type="checkbox" data-mcp-server="<%= name %>" value="<%= tool %>"
+                            <%= Array.isArray(mcpGrants[name]) && mcpGrants[name].includes(tool) ? 'checked' : '' %>>
+                        <%= tool %>
+                    </label>
+                <% } %>
+                <button type="button" class="secondary" data-agent-test data-connection="<%= name %>" <%= hasSecret ? '' : 'disabled' %>>
+                    Test connection
+                </button>
+            </fieldset>
+        <% } %>
+        <button type="submit">Save agent settings</button>
+        <p role="status" data-agent-status></p>
+    </form>
+</article>
