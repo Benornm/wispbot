@@ -5,6 +5,15 @@
 <h2><%= group.group_name || group.group_id %></h2>
 <p style="color:#999"><small><%= group.group_id %></small></p>
 
+<% if (typeof aiProvider !== 'undefined') { %>
+    <%- include('group-agent') %>
+<% } else { %>
+    <article>
+        <header><strong>Reply Agent</strong></header>
+        <p>Restart Pelli to load Reply Agent settings.</p>
+    </article>
+<% } %>
+
 <!-- Settings -->
 <article>
     <header><strong>Settings</strong></header>
@@ -61,7 +70,7 @@
             </label>
         </fieldset>
         <fieldset>
-            <label for="select-model">AI Model</label>
+            <label for="select-model">Gemini model</label>
             <select id="select-model" data-group="<%= group.group_id %>" onchange="updateDropdown(this, 'ai_model')">
                 <% for (const [key, info] of Object.entries(models)) { %>
                 <option value="<%= key %>" <%= (group.ai_model || 'gemini-3.1-pro-preview') === key ? 'selected' : '' %>><%= info.displayName %></option>

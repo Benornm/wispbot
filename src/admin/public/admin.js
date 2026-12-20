@@ -1947,3 +1947,64 @@ async function installCommunityPersona() {
         if (btn) { btn.disabled = false; btn.textContent = 'Install Persona'; }
     }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const form = document.getElementById('group-agent-form');
+    if (!form) return;
+    const provider = form.elements.namedItem('provider');
+    const model = form.elements.namedItem('claudeModel');
+    const instructions = form.elements.namedItem('instructions');
+    const claudeSettings = document.getElementById('claude-agent-settings');
+    const status = form.querySelector('[data-agent-status]');
+    const endpoint = `${BASE}/api/groups/${encodeURIComponent(form.dataset.group)}/agent`;
+
+    provider.addEventListener('change', () => {
+        claudeSettings.hidden = provider.value !== 'claude';
+    });
+
+    async function submitAgentRequest(button, suffix, body, onSuccess) {
+        button.disabled = true;
+        status.textContent = suffix ? 'Testing connection…' : 'Saving…';
+        try {
+            const response = await fetch(endpoint + suffix, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const result = await response.json();
+            status.textContent = response.ok ? onSuccess(result) : (result.error || 'Request failed.');
+        } catch {
+            status.textContent = 'Could not reach the admin server.';
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const grants = Object.create(null);
+        for (const tool of form.querySelectorAll('[data-mcp-server]:checked')) {
+            (grants[tool.dataset.mcpServer] ??= []).push(tool.value);
+        }
+        void submitAgentRequest(event.submitter || form.querySelector('[type="submit"]'), '', {
+            provider: provider.value,
+            claudeModel: model.value.trim(),
+            instructions: instructions.value,
+            grants
+        }, () => 'Agent settings saved.');
+    });
+
+    for (const button of form.querySelectorAll('[data-agent-test]')) {
+        button.addEventListener('click', () => {
+            const connection = button.dataset.connection;
+            void submitAgentRequest(button, '/test', { connection }, result => {
+                if (!connection) return 'Claude authentication verified.';
+                if (result.status === 'needs-auth') return `${connection} rejected authentication.`;
+                if (result.status !== 'connected') return `${connection} connection failed.`;
+                return result.tools.length
+                    ? `${connection} connected. Verified granted tools: ${result.tools.join(', ')}.`
+                    : `${connection} connected. No granted tools were reported.`;
+            });
+        });
+    }
+});

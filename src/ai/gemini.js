@@ -2,6 +2,8 @@ const { prepareMessagesForClaude, replacePhoneNumbersWithUsernames } = require('
 const { processMessageHistory } = require('../message-processor');
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { calculateCost } = require('../pricing-config');
+const { resolveConnections } = require('../mcp/settings');
+const { generateGeminiMcpReply } = require('./gemini-mcp');
 const fs = require('fs').promises;
 const path = require('path');
 const logger = require('../logger');
@@ -40,6 +42,7 @@ async function callGeminiAPI(context, config, systemPrompt) {
     if (!genAI) {
         throw new Error('Gemini API key not configured. Complete the setup wizard first.');
     }
+    const mcpConnections = resolveConnections(config.mcpToolGrants);
     const userPrefixPrompt = await readPromptFile(path.join('prompts', 'system', 'user_prefix_prompt.txt'));
 
     const formattedMessages = processMessageHistory(context.recentMessages, config);
@@ -47,7 +50,7 @@ async function callGeminiAPI(context, config, systemPrompt) {
 
     // Gemini API uses a different structure for history, so we build it here.
     // We will combine the system prompt with the user prefix and the recent messages.
-    logger.debug('Gemini', 'System Prompt: ' + systemPrompt);
+    if (!mcpConnections.size) logger.debug('Gemini', 'System Prompt: ' + systemPrompt);
 
     const history = [
         {
@@ -72,13 +75,6 @@ async function callGeminiAPI(context, config, systemPrompt) {
     const model = genAI.getGenerativeModel({
         model: modelName,
         tools: tools
-    });
-
-    const chat = model.startChat({
-        history: history,
-        generationConfig: {
-            maxOutputTokens: 16000,
-        }
     });
 
     let userMessage = `${userPrefixPrompt}\n\nGroup Name: ${context.groupName}\n`;
@@ -111,7 +107,7 @@ async function callGeminiAPI(context, config, systemPrompt) {
 
     // Add custom group context if available
     if (context.groupCustomContext) {
-        logger.debug('Gemini', `Adding custom group context to prompt: ${context.groupCustomContext}`);
+        if (!mcpConnections.size) logger.debug('Gemini', `Adding custom group context to prompt: ${context.groupCustomContext}`);
         userMessage += `\nCustom Group Context:\n${context.groupCustomContext}\n`;
     } else {
         logger.debug('Gemini', 'No custom group context available for this group');
@@ -272,6 +268,17 @@ async function callGeminiAPI(context, config, systemPrompt) {
             }
         }
     }
+
+    if (mcpConnections.size) {
+        return generateGeminiMcpReply(model, modelName, history, msgParts, tools, mcpConnections);
+    }
+
+    const chat = model.startChat({
+        history: history,
+        generationConfig: {
+            maxOutputTokens: 16000,
+        }
+    });
 
     logger.debug('Gemini', 'User Message: ' + userMessage);
 

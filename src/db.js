@@ -298,6 +298,11 @@ async function initializeDatabase(retries = MAX_RETRIES) {
       // Column likely exists, ignore error
     }
 
+    const groupColumns = new Set((await db.all('PRAGMA table_info(group_info)')).map(column => column.name));
+    for (const column of ['ai_provider', 'claude_model', 'claude_instructions', 'claude_mcp_tools']) {
+      if (!groupColumns.has(column)) await db.exec(`ALTER TABLE group_info ADD COLUMN ${column} TEXT`);
+    }
+
     logger.info('DB', 'Database initialized successfully');
     return db;
   } catch (error) {
@@ -406,6 +411,7 @@ const ALLOWED_GROUP_COLUMNS = new Set([
   'group_name', 'group_summary', 'default_prompt_name', 'last_processed_timestamp',
   'google_search_enabled', 'audio_enabled', 'image_enabled', 'ai_model',
   'authorization_check_enabled', 'tts_enabled', 'is_active',
+  'ai_provider', 'claude_model', 'claude_instructions', 'claude_mcp_tools',
   'custom_message_limit', 'background_processing_enabled',
   'background_debounce_ms', 'background_message_threshold',
   'audio_history_mode', 'audio_history_count', 'audio_duration_cap',
